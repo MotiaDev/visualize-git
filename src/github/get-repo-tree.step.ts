@@ -77,7 +77,8 @@ interface RepoLink {
 export const handler: Handlers['GetRepoTree'] = async (req, { logger }) => {
   const { owner, repo } = req.pathParams
   const token = req.queryParams.token as string | undefined
-  const branch = (req.queryParams.branch as string) || 'main'
+  const requestedBranch = (req.queryParams.branch as string | undefined)?.trim()
+  let branch = requestedBranch || 'main'
 
   logger.info('Fetching repo tree', { owner, repo, branch })
 
@@ -91,8 +92,19 @@ export const handler: Handlers['GetRepoTree'] = async (req, { logger }) => {
   }
 
   try {
-    const url = `https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`
-    const response = await fetch(url, { headers })
+    const treeUrl = (ref: string) =>
+      `https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`
+    let response = await fetch(treeUrl(branch), { headers })
+    if (response.status === 404 && !requestedBranch) {
+      const repoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers })
+      if (repoRes.ok) {
+        const repoMeta = await repoRes.json()
+        if (repoMeta?.default_branch && repoMeta.default_branch !== branch) {
+          branch = repoMeta.default_branch
+          response = await fetch(treeUrl(branch), { headers })
+        }
+      }
+    }
 
     if (!response.ok) {
       if (response.status === 403) {
